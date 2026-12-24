@@ -1,0 +1,101 @@
+# The repositories that rollout.py sets up, and their answers. The README explains the keys.
+#
+# python_versions leaves out versions that have reached their end of life: 3.10 did in October 2026.
+
+[generate-changelog]
+default_branch = "master"
+package_name = "generate_changelog"
+python_versions = ["3.11", "3.12", "3.13", "3.14"]
+# Set up by hand, before this script. Its own changes since this revision of the pattern are kept.
+applied = "73b748a2372fb97a6c6deac86a480771a79db0a9"
+
+[click-docs]
+default_branch = "main"
+package_name = "click_docs"
+python_versions = ["3.11", "3.12", "3.13", "3.14"]
+docs_build = "zensical build --clean"
+
+[json-schema-explorer]
+default_branch = "main"
+package_name = "json_schema_explorer"
+python_versions = ["3.14"]
+# It has docs workflows but no docs configuration. Decide in issue 10.
+skip = [".github/workflows/publish-docs*"]
+
+[wiki-toolkit]
+default_branch = "main"
+package_name = "wiki_toolkit"
+python_versions = ["3.14"]
+docs_build = "properdocs build --strict"
+
+[pybpmn-parser]
+default_branch = "main"
+package_name = "pybpmn_parser"
+python_versions = ["3.12", "3.13"]
+
+[project-forge]
+default_branch = "master"
+package_name = "project_forge"
+python_versions = ["3.12", "3.13"]
+skip = [".github/workflows/release-container.yaml"]
+
+[night-brownie]
+default_branch = "main"
+package_name = "night_brownie"
+python_versions = ["3.12", "3.13"]
+docs_build = "zensical build --clean"
+
+[pytest-agent-digest]
+default_branch = "main"
+package_name = "pytest_agent_digest"
+python_versions = ["3.11", "3.12", "3.13", "3.14"]
+docs_build = "zensical build --strict --clean"
+skip = [".github/workflows/release-container.yaml"]
+
+[pybpmn-server]
+default_branch = "main"
+package_name = "pybpmn_server"
+python_versions = ["3.12", "3.13"]
+
+[mindstew]
+default_branch = "main"
+package_name = "mindstew"
+python_versions = ["3.14"]
+# It publishes VitePress docs with its own docs.yaml.
+skip = [".github/workflows/publish-docs*"]
+
+# Reviews only until they move to the standard workflows
+
+[bump-my-version]
+default_branch = "master"
+package_name = "bumpversion"
+python_versions = ["3.11", "3.12", "3.13", "3.14"]
+reviews_only = true
+
+[psmq]
+default_branch = "master"
+package_name = "psmq"
+python_versions = ["3.11", "3.12"]
+reviews_only = true
+
+[cookie-composer]
+default_branch = "master"
+package_name = "cookie_composer"
+python_versions = ["3.11"]
+reviews_only = true
+
+# Reviews only, because they have no test workflow
+
+[bgtransport]
+default_branch = "master"
+package_name = "bgtransport"
+# No python_versions: it names only 3.9, which has reached its end of life.
+reviews_only = true
+
+[agent-skills]
+default_branch = "main"
+reviews_only = true
+
+[patterns]
+default_branch = "master"
+reviews_only = true
