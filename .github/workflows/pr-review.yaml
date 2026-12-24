@@ -1,8 +1,13 @@
-# Comments a code review on a pull request. Call it from a `pull_request` workflow whose job grants
-# the permissions below and passes the OPENROUTER_API_KEY secret.
+# Comments a code review on a pull request. Call it from a workflow whose job grants the permissions
+# below and passes the OPENROUTER_API_KEY secret, and that runs on:
 #
-# The pull request is untrusted text here. Its code is never checked out: Claude reads the base
-# commit and files holding the diff, and can only read. This workflow posts what Claude answers.
+# - `pull_request`, which reviews each push to a pull request from this repository
+# - `pull_request_target` with `types: [labeled]`, which reviews a fork's pull request once each time
+#   somebody with write access adds the `review-fork-pr` label
+#
+# The pull request is untrusted text here, and a fork's can come from anybody. Its code is never
+# checked out: Claude reads the base commit and files holding the diff, and can only read. This
+# workflow posts what Claude answers.
 name: Review a pull request
 
 on:
@@ -18,22 +23,47 @@ jobs:
     name: Review
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Skips bots' pull requests, bots' pushes to a person's pull request, and forks.
+    # Skips bots' pull requests and bots' pushes to a person's pull request. Each event covers either
+    # this repository's pull requests or forks', so that none is reviewed twice.
     if: >-
       github.event.pull_request.user.type != 'Bot' &&
       github.event.sender.type != 'Bot' &&
-      github.event.pull_request.head.repo.full_name == github.repository
-    # A new push replaces the review in progress. A bot's push gets a group of its own, so that it
-    # doesn't cancel the review of the person's push before it.
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'pull_request_target' &&
+      github.event.action == 'labeled' &&
+      github.event.label.name == 'review-fork-pr' &&
+      github.event.pull_request.head.repo.full_name != github.repository))
+    # A new push replaces the review in progress. A bot's push and any label get a group of their own,
+    # so that they don't cancel the review of the person's push before them.
     concurrency:
-      group: pr-review-${{ github.event.sender.type == 'Bot' && github.run_id || github.event.pull_request.number }}
+      group: pr-review-${{ github.event_name == 'pull_request' && github.event.sender.type != 'Bot' && github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
     permissions:
       contents: read
       issues: read
-      pull-requests: write # To comment
+      pull-requests: write # To comment and remove the label. `issues: write` can't on a pull request.
 
     steps:
+      # GitHub lets the triage role add labels, but the review action only runs for write access.
+      - name: Check who added the label, and remove it
+        if: github.event_name == 'pull_request_target'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SENDER: ${{ github.event.sender.login }}
+          REPO_API_PATH: repos/${{ github.repository }}
+          LABEL_API_PATH: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels/${{ github.event.label.name }}
+        run: |
+          permission=$(gh api "$REPO_API_PATH/collaborators/$SENDER/permission" --jq .permission)
+          if [ "$permission" != admin ] && [ "$permission" != write ]; then
+            echo "::error::Not reviewed: only somebody with write access can request the review of a fork's pull request."
+            exit 1
+          fi
+          # Only adding the label starts a review, so one that stays is untidy but harmless.
+          gh api -X DELETE "$LABEL_API_PATH" --silent ||
+            echo "::warning::Could not remove the label. Remove it by hand before adding it again."
+
       - name: Check out the base commit
         uses: actions/checkout@v7
         with:
@@ -46,16 +76,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_API_PATH: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+          # Names the commits, because the pull request's own diff would include pushes made since the
+          # event, such as after a maintainer looked at a fork and added the label.
+          COMPARE_API_PATH: repos/${{ github.repository }}/compare/${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}
         run: |
           mkdir .pr-review
           cd .pr-review
 
-          if ! gh api "$PR_API_PATH" -H 'Accept: application/vnd.github.diff' > pr.diff || [ ! -s pr.diff ]; then
-            echo "::error::Not reviewed: GitHub did not return a diff for this pull request. It refuses very large ones."
+          if ! gh api "$COMPARE_API_PATH" -H 'Accept: application/vnd.github.diff' > pr.diff || [ ! -s pr.diff ]; then
+            echo "::error::Not reviewed: GitHub did not return a diff for this pull request."
             exit 1
           fi
-          gh api --paginate "$PR_API_PATH/commits" \
-            --jq '.[] | "\(.sha[0:7]) \(.commit.message | split("\n")[0])"' > commits.txt
+          if [ "$(grep -c '^diff --git ' pr.diff)" -gt 300 ]; then
+            echo "::error::Not reviewed: this pull request changes more than 300 files."
+            exit 1
+          fi
+          gh api --paginate "$COMPARE_API_PATH" \
+            --jq '.commits[] | "\(.sha[0:7]) \(.commit.message | split("\n")[0])"' > commits.txt
 
           # In the rendered description, GitHub has turned every form of issue reference into a link.
           # ponytail: reads the first 10 issues only. Raise it if a pull request ever needs more.
@@ -101,6 +138,9 @@ jobs:
         with:
           anthropic_api_key: ${{ secrets.OPENROUTER_API_KEY }}
           github_token: ${{ github.token }}
+          # The job's condition decides which forks get here. With a prompt and without track_progress,
+          # the action doesn't check out the pull request.
+          allow_fork_prs: "true"
           # --restricted confines Read, Grep and Glob to the workspace, for sub-agents too. Without it,
           # they could read the key from /proc into a public comment. The action writes the job's token
           # to .git/config, so that is off limits too.
