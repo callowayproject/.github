@@ -137,3 +137,17 @@ jobs:
           jq -er '.[] | select(.type == "result") | .result[0:65000] | select(. != "")' "$EXECUTION_FILE" > "$RUNNER_TEMP/review.md"
           printf '\n\n---\n[Automated review](%s) of %s\n' "$RUN_URL" "$HEAD_SHA" >> "$RUNNER_TEMP/review.md"
           gh pr comment "$PR_URL" --body-file "$RUNNER_TEMP/review.md"
+
+      # Temporary, for the proof: counts and statuses only, no content.
+      - name: Show what the sub-agents did
+        if: always()
+        shell: bash
+        env:
+          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+        run: |
+          jq '{
+            subagents: [.[] | .tool_use_result? | objects | select(.agentId?) | {status, agentType, resolvedModel, totalTokens, totalDurationMs, totalToolUseCount, report_characters: ([.content[]?.text?] | join("") | length)}],
+            tool_calls: ([.[] | select(.type == "assistant") | {model: .message.model, by: (if .parent_tool_use_id then "sub-agent" else "main" end)} + (.message.content[] | select(.type == "tool_use") | {name})] | group_by(.) | map(.[0] + {count: length})),
+            tools: [.[] | select(.subtype == "init") | .tools, .mcp_servers, .plugins[]?.name],
+            result: (.[] | select(.type == "result") | {subtype, is_error, num_turns, total_cost_usd, models: (.modelUsage | map_values(.costUSD)), denied: [.permission_denials[]?.tool_name]})
+          }' "$EXECUTION_FILE"
