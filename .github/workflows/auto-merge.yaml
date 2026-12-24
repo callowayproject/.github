@@ -1,0 +1,156 @@
+# Merges safe dependency pull requests. Call it from a workflow that runs on `pull_request_target`,
+# on `status`, and on `workflow_run` of the tests, in a job that grants the permissions below.
+#
+# These events run the default branch's workflow with a token that can write, so a pull request can't
+# change what happens here. Nothing of a pull request is checked out or run: it is only text.
+#
+# GITHUB_TOKEN merges, and GitHub starts no `push` workflow for that, so there is no release.
+name: Merge safe dependency pull requests
+
+on:
+  workflow_call:
+
+permissions: {}
+
+env:
+  # One line per commit: its hash, and whether the bot made it. GitHub signs the commits that bots make
+  # through its API, as web-flow. Anybody can name a bot as the author, but can't sign as web-flow.
+  COMMITS_JQ: >-
+    .[] | "\(.sha) \(.author.login == env.BOT and .author.type == "Bot"
+    and .committer.login == "web-flow" and .commit.verification.verified)"
+
+jobs:
+  # Turns GitHub's auto-merge on for patch and minor updates, and off when that is no longer true.
+  dependabot:
+    name: Dependabot
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.user.type == 'Bot'
+    concurrency:
+      group: auto-merge-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BOT: dependabot[bot]
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+    steps:
+      # Dependabot keeps its pull requests at one commit, and fetch-metadata reads only the first.
+      - name: Check that the only commit is Dependabot's
+        id: commit
+        shell: bash
+        run: |
+          commits=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/commits" --jq "$COMMITS_JQ")
+          if [ "$commits" = "$HEAD_SHA true" ]; then
+            gh api "repos/$GH_REPO/commits/$HEAD_SHA" --jq .commit.message > "$RUNNER_TEMP/message.txt"
+            echo "by_dependabot=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Get the updates
+        id: metadata
+        if: steps.commit.outputs.by_dependabot == 'true'
+        continue-on-error: true
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      - name: Turn auto-merge on or off
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          # Not the update-type output: that leaves out updates of an unknown type.
+          UPDATES: ${{ steps.metadata.outputs.updated-dependencies-json }}
+        run: |
+          # Every version must be a plain number. fetch-metadata calls a change from `>=2.1,<3` to
+          # `>=2.1,<4` minor. The old version must be in the commit, because fetch-metadata falls back
+          # to the title, which people can edit.
+          safe=false
+          if [ -f "$RUNNER_TEMP/message.txt" ] && [ -n "$UPDATES" ] &&
+            jq -en --rawfile message "$RUNNER_TEMP/message.txt" --argjson updates "$UPDATES" '
+              def plain: test("^v?[0-9]+(\\.[0-9]+)*$");
+              [$message | scan("\\bfrom [^0-9\\n]*([0-9][0-9.]*) to ")[0]] as $previous |
+              ($updates | length > 0) and all($updates[];
+                (.updateType == "version-update:semver-minor" or .updateType == "version-update:semver-patch") and
+                (.prevVersion | plain) and (.newVersion | plain) and
+                (.prevVersion | ltrimstr("v") | IN($previous[])))
+            ' > /dev/null; then
+            safe=true
+          fi
+
+          # Where the tests are not required, `gh pr merge --auto` would merge without waiting for them.
+          if [ "$safe" = true ]; then
+            safe=$(gh api "repos/$GH_REPO/rules/branches/$BASE_REF" --jq 'any(.[];
+              .type == "required_status_checks" and
+              any(.parameters.required_status_checks[]; .context == "Tests passed"))') || safe=false
+          fi
+
+          enabled_by=$(gh api "repos/$GH_REPO/pulls/$PR" --jq '.auto_merge.enabled_by.login // ""')
+          echo "Safe to merge: $safe. Auto-merge was turned on by: ${enabled_by:-nobody}."
+          if [ "$safe" = true ] && [ -z "$enabled_by" ]; then
+            gh pr merge "$PR" --auto --merge --match-head-commit "$HEAD_SHA"
+          elif [ "$safe" != true ] && [ "$enabled_by" = 'github-actions[bot]' ]; then
+            gh pr merge "$PR" --disable-auto
+          fi
+
+  # Merges once both checks have passed, whichever is last. GitHub's auto-merge waits only for the
+  # required one, so it could merge a later push before pre-commit.ci reports on it.
+  pre-commit-ci:
+    name: pre-commit.ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Only saves runs. The script checks the pull request itself.
+    if: >-
+      (github.event_name == 'status' &&
+      github.event.context == 'pre-commit.ci - pr' &&
+      github.event.state == 'success' &&
+      github.event.sender.login == 'pre-commit-ci[bot]') ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_commit.author.name == 'pre-commit-ci[bot]')
+    concurrency: auto-merge-${{ github.event.sha || github.event.workflow_run.head_sha }}
+    permissions:
+      checks: read
+      contents: write
+      pull-requests: write
+      statuses: read
+
+    steps:
+      - name: Merge if both checks have passed
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BOT: pre-commit-ci[bot]
+          HEAD_SHA: ${{ github.event.sha || github.event.workflow_run.head_sha }}
+        run: |
+          leave_open() { echo "::notice::Not merged: $1"; exit 0; }
+
+          pr=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/pulls" --jq '[.[] | select(
+            .state == "open" and .head.sha == env.HEAD_SHA and .head.repo.full_name == env.GH_REPO and
+            .user.login == env.BOT and .user.type == "Bot")][0].number // ""')
+          [ -n "$pr" ] || leave_open "no open pull request by $BOT has this commit as its head."
+
+          commits=$(gh api --paginate "repos/$GH_REPO/pulls/$pr/commits" --jq "$COMMITS_JQ")
+          if grep -q ' false$' <<< "$commits" || [ "${commits##*$'\n'}" != "$HEAD_SHA true" ]; then
+            leave_open "#$pr has commits that are not by $BOT, or not signed."
+          fi
+
+          # The newest status comes first.
+          own_check=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/statuses?per_page=100" --jq '
+            [.[] | select(.context == "pre-commit.ci - pr")][0] | .state == "success" and .creator.login == env.BOT')
+          [ "$own_check" = true ] || leave_open "pre-commit.ci's own check has not passed on #$pr."
+
+          # 15368 is GitHub Actions.
+          tests=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/check-runs?check_name=Tests%20passed&app_id=15368" --jq '
+            [.check_runs[].conclusion] | length > 0 and all(. == "success")')
+          [ "$tests" = true ] || leave_open "the tests have not passed on #$pr."
+
+          gh pr merge "$pr" --merge --match-head-commit "$HEAD_SHA"
