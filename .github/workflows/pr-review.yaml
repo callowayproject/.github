@@ -146,9 +146,3 @@ jobs:
           fi
           printf '\n\n---\n[Automated review](%s) of %s\n' "$RUN_URL" "$HEAD_SHA" >> "$RUNNER_TEMP/review.md"
           gh pr comment "$PR_URL" --body-file "$RUNNER_TEMP/review.md"
-
-      # Temporary: token counts, to work out the cost.
-      - name: Show the token counts
-        env:
-          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
-        run: jq -c '[.[] | select(.type == "result")] | last | .modelUsage' "$EXECUTION_FILE"
