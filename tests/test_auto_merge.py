@@ -263,9 +263,9 @@ TESTS = {
 @pytest.mark.parametrize(
     ["event_name", "values", "jobs"],
     [
-        ("pull_request_target", {"pull_request__user__login": DEPENDABOT, "pull_request__user__type": "Bot"}, ["dependabot"]),
-        ("pull_request_target", {"pull_request__user__login": "coordt", "pull_request__user__type": "User"}, []),
-        ("pull_request_target", {"pull_request__user__login": PRE_COMMIT_CI, "pull_request__user__type": "Bot"}, []),
+        ("pull_request", {"pull_request__user__login": DEPENDABOT, "pull_request__user__type": "Bot"}, ["dependabot"]),
+        ("pull_request", {"pull_request__user__login": "coordt", "pull_request__user__type": "User"}, []),
+        ("pull_request", {"pull_request__user__login": PRE_COMMIT_CI, "pull_request__user__type": "Bot"}, []),
         ("status", STATUS, ["pre-commit-ci"]),
         ("status", {**STATUS, "state": "failure"}, []),
         ("status", {**STATUS, "context": "codecov/patch"}, []),
