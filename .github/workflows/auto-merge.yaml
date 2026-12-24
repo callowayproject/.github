@@ -1,8 +1,9 @@
-# Merges safe dependency pull requests. Call it from a workflow that runs on `pull_request_target`,
-# on `status`, and on `workflow_run` of the tests, in a job that grants the permissions below.
+# Merges safe dependency pull requests. Call it from a workflow that runs on `pull_request`, on
+# `status`, and on `workflow_run` of the tests, in a job that grants the permissions below.
 #
-# These events run the default branch's workflow with a token that can write, so a pull request can't
-# change what happens here. Nothing of a pull request is checked out or run: it is only text.
+# GitHub blocks `pull_request_target` in public repositories by default. `pull_request` is enough,
+# because both bots push to this repository, not to a fork. On a fork's pull request the token can't
+# write. Nothing of a pull request is checked out or run: it is only text.
 #
 # GITHUB_TOKEN merges, and GitHub starts no `push` workflow for that, so there is no release.
 name: Merge safe dependency pull requests
@@ -26,7 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: >-
-      github.event_name == 'pull_request_target' &&
+      github.event_name == 'pull_request' &&
       github.event.pull_request.user.login == 'dependabot[bot]' &&
       github.event.pull_request.user.type == 'Bot'
     concurrency:
