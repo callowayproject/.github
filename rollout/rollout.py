@@ -32,6 +32,8 @@ REVIEW_WORKFLOW = ".github/workflows/pr-review.yaml"
 TEST_WORKFLOW = ".github/workflows/test.yaml"
 BUILD_WORKFLOW = ".github/workflows/build-python.yaml"
 REQUIRED_CHECK = "Tests passed"
+MKDOCS_WORKFLOWS = ".github/workflows/publish-docs*"
+VITEPRESS_WORKFLOW = ".github/workflows/docs.yaml"
 PATTERN_DOCS_BUILD = "mkdocs build --strict"
 
 LABEL = {
@@ -112,6 +114,7 @@ def check_answers(name: str, answers: object) -> dict:
         "container": (lambda v: isinstance(v, bool), "true or false"),
         "skip": (is_strings, "a list of strings"),
         "docs_build": (lambda v: isinstance(v, str) and bool(v), "a string"),
+        "vitepress": (lambda v: isinstance(v, str) and bool(v), 'a directory, such as "."'),
         "applied": (lambda v: isinstance(v, str) and bool(re.fullmatch("[0-9a-f]{40}", v)), "a full commit hash"),
     }
     if unknown := answers.keys() - checks.keys():
@@ -122,6 +125,8 @@ def check_answers(name: str, answers: object) -> dict:
     for key in required:
         if key not in answers:
             raise RolloutError(f"[{name}] needs {key}")
+    if "vitepress" in answers and "docs_build" in answers:
+        raise RolloutError(f"[{name}] docs_build is for the MkDocs workflows, which vitepress replaces")
     for key, value in answers.items():
         is_valid, expected = checks[key]
         if not is_valid(value):
@@ -164,6 +169,8 @@ class Pattern:
         }
         if answers.get("container"):
             values["container"] = "yes"
+        if vitepress := answers.get("vitepress"):
+            values["vitepress_directory"] = vitepress
         output = Path(tempfile.mkdtemp(dir=self.directory))
         data = [arg for key, value in values.items() for arg in ("-d", key, value)]
         composition = self.checkout(revision) / "github" / "pattern.toml"
@@ -175,6 +182,10 @@ class Pattern:
             raise RolloutError(f"the pattern at {revision[:7]} has no {REVIEW_WORKFLOW}")
         if answers.get("reviews_only"):
             return {REVIEW_WORKFLOW: files[REVIEW_WORKFLOW]}
+
+        # The pattern has both docs builders, and a repository takes one.
+        other_docs = MKDOCS_WORKFLOWS if answers.get("vitepress") else VITEPRESS_WORKFLOW
+        files = {path: text for path, text in files.items() if not fnmatch(path, other_docs)}
 
         if docs_build := answers.get("docs_build"):
             if not any(PATTERN_DOCS_BUILD in text for text in files.values()):
