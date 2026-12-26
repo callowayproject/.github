@@ -19,7 +19,7 @@ docs_build = "zensical build --clean"
 default_branch = "main"
 package_name = "json_schema_explorer"
 python_versions = ["3.14"]
-# It has docs workflows but no docs configuration. Decide in issue 10.
+# It has no docs configuration, so it takes no docs workflows.
 skip = [".github/workflows/publish-docs*"]
 
 [wiki-toolkit]
@@ -37,13 +37,16 @@ python_versions = ["3.12", "3.13"]
 default_branch = "master"
 package_name = "project_forge"
 python_versions = ["3.12", "3.13"]
-skip = [".github/workflows/release-container.yaml"]
+# Its Dependabot configuration leaves out Python packages.
+skip = [".github/dependabot.yml", ".github/workflows/release-container.yaml"]
 
 [night-brownie]
 default_branch = "main"
 package_name = "night_brownie"
 python_versions = ["3.12", "3.13"]
 docs_build = "zensical build --clean"
+# Its Dependabot configuration groups the uv updates.
+skip = [".github/dependabot.yml"]
 
 [pytest-agent-digest]
 default_branch = "main"
