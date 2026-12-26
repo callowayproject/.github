@@ -169,6 +169,14 @@ jobs:
             Nobody can answer questions. Your final message is posted as a comment on the pull request, so it must
             be the skill's report and nothing else.
 
+      # The action hides it. Without an answer from the model, it is the API's error message.
+      - name: Show why the review failed
+        if: failure() && steps.review.outcome == 'failure'
+        shell: bash
+        run: |
+          jq -r '[.[] | select(.type == "result")] | last | "::error::\(.result // .subtype | tostring | .[0:500] | gsub("\\s+"; " "))"' \
+            "$RUNNER_TEMP/claude-execution-output.json"
+
       - name: Post the review
         shell: bash
         env:
