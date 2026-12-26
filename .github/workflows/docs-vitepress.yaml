@@ -1,0 +1,102 @@
+# Publishes VitePress docs to the `gh-pages` branch: the live site at its root, and a preview of each pull
+# request in pr-preview/pr-<number>/. Call it from a workflow that runs on `push` to the default branch
+# and on `pull_request` with `types: [opened, reopened, synchronize, closed]`, in a job that grants the
+# permissions below. GitHub Pages must serve the root of `gh-pages`.
+name: Publish VitePress docs
+
+on:
+  workflow_call:
+    inputs:
+      directory:
+        description: The directory with package.json and package-lock.json.
+        type: string
+        default: .
+      script:
+        description: The npm script that ends in `vitepress build` and builds into docs/.vitepress/dist.
+        type: string
+        default: docs:build
+
+permissions: {}
+
+jobs:
+  live:
+    name: Publish the live docs
+    # A run started by hand on another branch must not replace the live docs.
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    # Every job that pushes to gh-pages takes turns. `queue: max` keeps all the waiting jobs, not only the newest.
+    concurrency:
+      group: gh-pages
+      queue: max
+    permissions:
+      contents: write
+    steps:
+      - &checkout
+        name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # For pages that show when they were last changed.
+
+      # Some repositories generate reference pages with Python.
+      - &uv
+        name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - &node
+        name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ inputs.directory }}/package-lock.json
+
+      - name: Build the docs
+        working-directory: ${{ inputs.directory }}
+        env:
+          SCRIPT: ${{ inputs.script }}
+          DOCS_BASE: /${{ github.event.repository.name }}/
+        run: &build |
+          npm ci
+          npm run "$SCRIPT" -- --base "$DOCS_BASE"
+
+      - name: Publish the docs
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          folder: docs/.vitepress/dist
+          clean-exclude: pr-preview/
+          force: false
+
+  preview:
+    name: Publish a preview
+    # A fork's pull request gets a read-only token, so it can't push the preview.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    concurrency:
+      group: gh-pages
+      queue: max
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - *checkout
+      - *uv
+      - *node
+
+      - name: Build the docs
+        if: github.event.action != 'closed'
+        working-directory: ${{ inputs.directory }}
+        env:
+          SCRIPT: ${{ inputs.script }}
+          DOCS_BASE: /${{ github.event.repository.name }}/pr-preview/pr-${{ github.event.number }}/
+        run: *build
+
+      # Without another umbrella-dir, this writes only to pr-preview/pr-<number>. It removes that when the
+      # pull request closes.
+      - name: Publish or remove the preview
+        uses: rossjrw/pr-preview-action@v1
+        with:
+          source-dir: docs/.vitepress/dist
