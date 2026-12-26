@@ -1,0 +1,65 @@
+# Builds the repository's Dockerfile at a tag and publishes it to ghcr.io, as `latest`, `v<major>` and
+# `v<major>.<minor>`. Call it from a job that grants the permissions below. A repository without a
+# container leaves that job out.
+name: Build and release a container
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The tag to release.
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  release-container:
+    name: Build and push the container
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.ref }}
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Extract metadata (tags, labels) for Docker
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest
+            type=pep440,pattern=v{{major}},value=${{ inputs.ref }}
+            type=pep440,pattern=v{{major}}.{{minor}},value=${{ inputs.ref }}
+
+      - name: Build and push Docker image
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Generate artifact attestation
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

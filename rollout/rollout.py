@@ -109,6 +109,7 @@ def check_answers(name: str, answers: object) -> dict:
         "package_name": (lambda v: isinstance(v, str) and bool(v), "a string"),
         "python_versions": (lambda v: is_strings(v) and bool(v), 'a list of strings, such as ["3.13", "3.14"]'),
         "reviews_only": (lambda v: isinstance(v, bool), "true or false"),
+        "container": (lambda v: isinstance(v, bool), "true or false"),
         "skip": (is_strings, "a list of strings"),
         "docs_build": (lambda v: isinstance(v, str) and bool(v), "a string"),
         "applied": (lambda v: isinstance(v, str) and bool(re.fullmatch("[0-9a-f]{40}", v)), "a full commit hash"),
@@ -161,6 +162,8 @@ class Pattern:
             "default_branch": answers["default_branch"],
             "python_versions": ", ".join(answers.get("python_versions", [])),
         }
+        if answers.get("container"):
+            values["container"] = "yes"
         output = Path(tempfile.mkdtemp(dir=self.directory))
         data = [arg for key, value in values.items() for arg in ("-d", key, value)]
         composition = self.checkout(revision) / "github" / "pattern.toml"
@@ -228,7 +231,7 @@ class Files:
     """What the pattern changes in a repository's files."""
 
     def __init__(self, checkout: Path, base: dict[str, str], new: dict[str, str], answers: dict):
-        self.write: dict[str, str] = {}
+        self.write: dict[str, str | None] = {}  # None deletes the file.
         self.diffs: list[str] = []
         self.summary: list[str] = []
         self.details: list[str] = []  # Of what the repository loses, or does not get.
@@ -260,13 +263,19 @@ class Files:
                     self._write(path, current, merged, "update, keeping the changes made by hand")
 
         for path in sorted(base.keys() - new.keys()):
-            if (checkout / path).exists() and not is_skipped(path, answers):
-                self.conflicts.append(f"{path}: no longer in the pattern. Delete it if nothing uses it")
+            if not (checkout / path).exists() or is_skipped(path, answers):
+                continue
+            if tidy((checkout / path).read_text()) == base[path]:
+                self._write(path, base[path], None, "delete, because the pattern no longer has it")
+            else:
+                self.conflicts.append(
+                    f"{path}: no longer in the pattern, but changed by hand. Delete it if nothing uses it"
+                )
                 self.details.append(f"- {self.conflicts[-1]}")
 
-    def _write(self, path: str, old: str, new: str, action: str) -> None:
+    def _write(self, path: str, old: str, new: str | None, action: str) -> None:
         self.write[path] = new
-        self.diffs.append(diff(old, new, path))
+        self.diffs.append(diff(old, new or "", path))
         self.summary.append(f"{path}: {action}")
 
     def _detail(self, title: str, text: str) -> None:
@@ -417,6 +426,9 @@ class Plan:
         branch = BRANCH_PREFIX + datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
         title = "Set up the shared review workflow" if not self.full else "Set up the shared GitHub workflows"
         for path, text in files.write.items():
+            if text is None:
+                (self.checkout / path).unlink()
+                continue
             (self.checkout / path).parent.mkdir(parents=True, exist_ok=True)
             (self.checkout / path).write_text(text)
         run("git", "checkout", "-b", branch, cwd=self.checkout)
