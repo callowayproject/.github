@@ -25,6 +25,7 @@ uv run rollout/rollout.py --all                # The same, for every repository 
    | `package_name` | The Python package that is imported. Not needed with `reviews_only`. |
    | `python_versions` | The versions to test, such as `["3.13", "3.14"]`. Leave out those past their [end of life](https://devguide.python.org/versions/). Not needed with `reviews_only`. |
    | `reviews_only` | `true` adds only the review workflow, its label and its Actions policy. Use it where there are no tests. |
+   | `container` | Optional. `true` also publishes the repository's `Dockerfile` to ghcr.io with each release. |
    | `skip` | Optional. The pattern's files that this repository does not take, such as `[".github/workflows/publish-docs*"]`. Its own versions, if any, stay as they are. |
    | `docs_build` | Optional. The command that builds the docs into `site/`, if it is not `mkdocs build --strict`. It runs with `uv run`. |
    | `applied` | Only for a repository that was set up without the script: the full hash of the commit in `patterns` that its files are based on. |
@@ -43,9 +44,27 @@ The secrets belong to the organization, so there are none to set.
 
 A run changes only what is missing. When the pattern or the answers have changed, it opens a new pull request with that
 change, and keeps what was changed by hand since the last one. Where both changed the same lines, it leaves the file
-alone and shows the pattern's change for you to apply. It never pushes to a setup pull request that is already open.
+alone and shows the pattern's change for you to apply. It deletes a file that has left the pattern, unless it was
+changed by hand. It never pushes to a setup pull request that is already open.
 
 It works this out from a comment in the description of the last merged setup pull request, so do not remove that.
+
+## Shared workflows
+
+The workflows in `.github/workflows` are called from the repositories at `@main`, so a merge here takes effect in all of
+them at once. The comment at the top of each one says how to call it. The `github` pattern holds the calling workflows.
+
+| Workflow | What it does |
+|---|---|
+| `pr-review.yaml` | Reviews pull requests |
+| `auto-merge.yaml` | Merges safe dependency pull requests |
+| `bump-version-preview.yaml` | Comments the version that a pull request would release |
+| `bump-version.yaml` | Bumps the version after a merge, and starts the repository's `build-python.yaml` |
+| `release-github.yaml` | Creates the GitHub release |
+| `release-container.yaml` | Publishes the container, where there is one |
+| `codeql.yaml` | Scans the code with CodeQL |
+
+Tests and the PyPI publish step stay in each repository. PyPI's trusted publishing does not work from a shared workflow.
 
 ## Tests
 
