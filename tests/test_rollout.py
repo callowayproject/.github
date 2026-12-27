@@ -92,6 +92,10 @@ default = "main"
 name = "python_versions"
 type = "str"
 default = "3.14"
+[[questions]]
+name = "container"
+type = "str"
+default = ""
 """
 
 TEST_WORKFLOW = """name: Test
@@ -355,6 +359,29 @@ def test_a_conflicting_pattern_update_leaves_the_file_and_says_so(github: GitHub
     assert github.read("test.yaml", pr["headRefName"]) == customised
     assert "uv run pytest -v" in pr["body"]
     assert "Reviews" in github.read("pr-review.yaml", pr["headRefName"])
+
+
+def test_a_file_that_left_the_pattern_is_deleted_unless_changed_by_hand(github: GitHub):
+    github.run("demo", "--apply")
+    github.merge()
+    own = github.read("publish-docs.yaml") + "# Mine\n"
+    github.commit("demo", {f"{WORKFLOWS}/publish-docs.yaml": own})
+    github.pattern({"test.yaml": None, "publish-docs.yaml": None})
+    output = github.run("demo", "--apply")
+
+    pr = github.state["prs"][-1]
+    assert f"{WORKFLOWS}/publish-docs.yaml: no longer in the pattern, but changed by hand" in output
+    assert f"{WORKFLOWS}/test.yaml: delete" in pr["body"]
+    files = git(github.root / "demo", "ls-tree", "-r", "--name-only", pr["headRefName"]).split()
+    assert f"{WORKFLOWS}/test.yaml" not in files
+    assert github.read("publish-docs.yaml", pr["headRefName"]) == own
+
+
+def test_a_container_is_published_only_where_asked(github: GitHub):
+    github.pattern({"build-python.yaml": "name: Build\njobs:\n  build: {}\n{% if container %}  container: {}\n{% endif %}"})
+    assert "container: {}" not in github.run("demo", "--diff")
+    github.config('package_name = "demo"\npython_versions = ["3.14"]\ncontainer = true\n')
+    assert "container: {}" in github.run("demo", "--diff")
 
 
 def test_changed_answers_update_the_files(github: GitHub):

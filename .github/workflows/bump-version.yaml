@@ -1,0 +1,105 @@
+# Releases a new version when the changes on the default branch call for one: updates the changelog, bumps
+# the version, pushes the commit and the tags, and starts the repository's own `build-python.yaml` on the
+# new tag. Call it from a workflow that runs on `push` to the default branch, in a job that grants the
+# permissions below and passes the two secrets.
+#
+# generate-changelog uses it too. Its own action.yml names the same published image as below, so running
+# the action from its checkout would make no difference.
+name: Bump the version
+
+on:
+  workflow_call:
+    secrets:
+      RELEASE_APP_ID:
+        required: true
+      RELEASE_APP_PRIVATE_KEY:
+        required: true
+
+permissions: {}
+
+jobs:
+  bump-version:
+    name: Bump the version
+    runs-on: ubuntu-latest
+    # The release App's own push of the new version starts the calling workflow too.
+    if: github.event.sender.type != 'Bot'
+    permissions:
+      contents: read
+    outputs:
+      build_package: ${{ steps.bump-version.outputs.build_package }}
+      tag_name: ${{ steps.bump-version.outputs.tag_name }}
+    steps:
+      - name: Get the release App token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          # Deprecated in favour of client-id, which actionlint 1.7.12 rejects. Both accept an App ID.
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Checkout the repository
+        uses: actions/checkout@v7
+        with:
+          # The pushes below use this token, which may bypass the required check.
+          token: ${{ steps.app-token.outputs.token }}
+          fetch-depth: 0
+
+      # Some repositories run `uv` in their pre_commit_hooks for bump-my-version.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Setup Git
+        uses: fregante/setup-git-user@v2
+
+      - name: Install requirements
+        run: python -m pip install bump-my-version
+
+      - name: Generate changelog and release hint
+        id: changelog
+        uses: docker://ghcr.io/callowayproject/generate-changelog:v0
+
+      - name: Bump version
+        id: bump-version
+        shell: bash
+        env:
+          PR_NUMBER: ""  # Only versions of development builds use it.
+          RELEASE_KIND: ${{ steps.changelog.outputs.release_hint }}
+        run: |
+          REVISION=$(git describe --tags --long | awk -F- '{print $2}')
+          export REVISION
+          case "$RELEASE_KIND" in
+            major|minor|patch)
+              bump-my-version bump --allow-dirty --verbose "$RELEASE_KIND"
+              git push
+              git push --tags
+              echo "tag_name=$(bump-my-version show current_version)" >> "$GITHUB_OUTPUT"
+              echo "build_package=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "build_package=false" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+  start-build:
+    name: Start the build
+    needs: bump-version
+    if: ${{ needs.bump-version.outputs.build_package == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      # A run of its own, not `uses:`. PyPI rejects attestations made in a called workflow.
+      - name: Start the build of the new tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.bump-version.outputs.tag_name }}
+        run: gh workflow run build-python.yaml --ref "$TAG" -f ref="$TAG"

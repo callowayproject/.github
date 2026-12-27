@@ -1,0 +1,66 @@
+# Comments the version that merging a pull request would release. Call it from a workflow that runs on
+# `pull_request`, in a job that grants the permissions below.
+name: Display the version hint
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  preview-version:
+    name: Preview the version
+    runs-on: ubuntu-latest
+    concurrency: version-preview-${{ github.ref }}
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Setup Git
+        uses: fregante/setup-git-user@v2
+
+      - name: Install requirements
+        run: python -m pip install bump-my-version
+
+      - name: Get the release hint
+        id: changelog
+        uses: docker://ghcr.io/callowayproject/generate-changelog:v0
+        with:
+          branch_override: ${{ github.event.pull_request.base.ref }}
+
+      - name: Preview the bump
+        id: preview
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RELEASE_KIND: ${{ steps.changelog.outputs.release_hint }}
+        run: |
+          REVISION=$(git describe --tags --long | awk -F- '{print $2}')
+          export REVISION
+          current=$(bump-my-version show current_version)
+          new=$current
+          if [ "$RELEASE_KIND" != no-release ]; then
+            # This will display a full log of what would happen if we were to bump the version.
+            bump-my-version bump --dry-run --verbose "$RELEASE_KIND"
+            new=$(bump-my-version show --increment "$RELEASE_KIND" new_version)
+          fi
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+
+      - name: Display the version hint
+        uses: s-gehring/singleton-comment@v1
+        with:
+          comment-body: |
+            **Version hint:** ${{ steps.changelog.outputs.release_hint }}
+            **Current version:** ${{ steps.preview.outputs.current }}
+            **New version (when merged):** ${{ steps.preview.outputs.new }}

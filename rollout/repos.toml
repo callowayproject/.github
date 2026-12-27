@@ -8,6 +8,7 @@ package_name = "generate_changelog"
 python_versions = ["3.11", "3.12", "3.13", "3.14"]
 # Set up by hand, before this script. Its own changes since this revision of the pattern are kept.
 applied = "73b748a2372fb97a6c6deac86a480771a79db0a9"
+container = true
 
 [click-docs]
 default_branch = "main"
@@ -38,7 +39,7 @@ default_branch = "master"
 package_name = "project_forge"
 python_versions = ["3.12", "3.13"]
 # Its Dependabot configuration leaves out Python packages.
-skip = [".github/dependabot.yml", ".github/workflows/release-container.yaml"]
+skip = [".github/dependabot.yml"]
 
 [night-brownie]
 default_branch = "main"
@@ -53,7 +54,6 @@ default_branch = "main"
 package_name = "pytest_agent_digest"
 python_versions = ["3.11", "3.12", "3.13", "3.14"]
 docs_build = "zensical build --strict --clean"
-skip = [".github/workflows/release-container.yaml"]
 
 [pybpmn-server]
 default_branch = "main"
