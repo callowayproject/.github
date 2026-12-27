@@ -10,6 +10,8 @@ permissions: {}
 jobs:
   preview-version:
     name: Preview the version
+    # Fork PRs get a read-only token, so they can't comment.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     concurrency: version-preview-${{ github.ref }}
     permissions:
