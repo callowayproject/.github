@@ -66,13 +66,16 @@ package_name = "mindstew"
 python_versions = ["3.14"]
 vitepress = "."
 
-# Reviews only until they move to the standard workflows
-
 [bump-my-version]
 default_branch = "master"
 package_name = "bumpversion"
 python_versions = ["3.11", "3.12", "3.13", "3.14"]
-reviews_only = true
+vitepress = "docs"
+# Its tests also run on Windows and on 3.10 to 3.15, so it keeps its own test workflow.
+# CodeQL runs through GitHub's default setup, which rejects a second one.
+skip = [".github/workflows/test.yaml", ".github/workflows/codeql-analysis.yml"]
+
+# Reviews only until they move to the standard workflows
 
 [psmq]
 default_branch = "master"
