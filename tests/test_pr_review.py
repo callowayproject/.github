@@ -217,3 +217,19 @@ def test_token_and_tools_are_limited():
 def test_workflow_passes_actionlint():
     result = subprocess.run(["actionlint", "-no-color", str(WORKFLOW)], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ["result", "shown"],
+    [
+        ({"result": "API Error: 429\nslow down"}, "::error::API Error: 429 slow down"),
+        ({"subtype": "error_max_turns"}, "::error::error_max_turns"),
+    ],
+)
+def test_a_failed_review_says_why(tmp_path: Path, result: dict, shown: str):
+    log = [{"type": "system"}, {"type": "result", **result}]
+    (tmp_path / "claude-execution-output.json").write_text(json.dumps(log))
+    script = STEPS["Show why the review failed"]["run"]
+    env = {**os.environ, "RUNNER_TEMP": str(tmp_path)}
+    answer = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env, capture_output=True, text=True)
+    assert answer.stdout.strip() == shown, answer.stderr
