@@ -64,8 +64,7 @@ python_versions = ["3.12", "3.13"]
 default_branch = "main"
 package_name = "mindstew"
 python_versions = ["3.14"]
-# It publishes VitePress docs with its own docs.yaml.
-skip = [".github/workflows/publish-docs*"]
+vitepress = "."
 
 # Reviews only until they move to the standard workflows
 

@@ -96,6 +96,10 @@ default = "3.14"
 name = "container"
 type = "str"
 default = ""
+[[questions]]
+name = "vitepress_directory"
+type = "str"
+default = "."
 """
 
 TEST_WORKFLOW = """name: Test
@@ -375,6 +379,16 @@ def test_a_file_that_left_the_pattern_is_deleted_unless_changed_by_hand(github: 
     files = git(github.root / "demo", "ls-tree", "-r", "--name-only", pr["headRefName"]).split()
     assert f"{WORKFLOWS}/test.yaml" not in files
     assert github.read("publish-docs.yaml", pr["headRefName"]) == own
+
+
+def test_a_repo_takes_one_docs_builder(github: GitHub):
+    github.pattern({"docs.yaml": "name: VitePress in {{ vitepress_directory }}\n"})
+    output = github.run("demo", "--diff")
+    assert "publish-docs.yaml" in output and "VitePress" not in output
+
+    github.config('package_name = "demo"\npython_versions = ["3.14"]\nvitepress = "site"\n')
+    output = github.run("demo", "--diff")
+    assert "publish-docs.yaml" not in output and "VitePress in site" in output
 
 
 def test_a_container_is_published_only_where_asked(github: GitHub):
