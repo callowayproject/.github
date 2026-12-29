@@ -53,6 +53,8 @@ else:
     method = args[args.index("-X") + 1] if "-X" in args else "GET"
     collection, _, item = path.rpartition("/") if path.rpartition("/")[2].isdigit() else (path, "", "")
     if method == "GET":
+        if path.endswith("/protection") and path not in state["api"]:
+            sys.exit("gh: Branch not protected (HTTP 404)")
         answer = state["api"][collection]
         if item:
             answer = answer[int(item)]
@@ -444,7 +446,7 @@ def test_a_malformed_or_filtered_test_workflow_is_not_required(github: GitHub, w
     assert "POST rulesets" not in github.writes
 
 
-@pytest.mark.parametrize("path", ["", "labels", "rulesets", "actions/policies", "pr list"])
+@pytest.mark.parametrize("path", ["", "labels", "rulesets", "actions/policies", "pr list", "branches/main/protection"])
 def test_an_api_failure_is_not_read_as_not_set(github: GitHub, path: str):
     github.fail(path)
     assert "HTTP 502" in github.run("demo", "--apply", code=1)
@@ -459,6 +461,24 @@ def test_a_changed_ruleset_or_policy_is_reported_and_left_alone(github: GitHub):
     output = github.run("demo", "--apply")
     assert output.count("differs from") == 2
     assert "POST rulesets" not in github.writes and "POST actions/policies" not in github.writes
+
+
+@pytest.mark.parametrize(
+    "protection, reported",
+    [
+        ({}, False),
+        ({"required_pull_request_reviews": {}}, True),
+        ({"required_pull_request_reviews": {"bypass_pull_request_allowances": {"apps": [{"id": 1}]}}}, True),
+        ({"required_pull_request_reviews": {"bypass_pull_request_allowances": {"apps": [{"id": 6383024}]}}}, False),
+    ],
+)
+def test_classic_protection_that_stops_the_release_app_is_reported(github: GitHub, protection: dict, reported: bool):
+    state = github.state
+    state["api"]["branches/main/protection"] = protection
+    github.save(state)
+    output = github.run("demo", "--apply")
+    assert ("callowayproject-release" in output) is reported
+    assert not any("protection" in write for write in github.writes)
 
 
 @pytest.mark.parametrize(

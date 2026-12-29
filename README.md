@@ -40,6 +40,7 @@ uv run rollout/rollout.py --all                # The same, for every repository 
    creates the branch.
 7. Run the script with `--apply` again. It makes `Tests passed` a required check, which only the release App can bypass.
    If open pull requests lack the check, the script lists them and waits: update their branches first.
+   If classic branch protection would stop the release App from pushing, the script says how to fix it.
 
 The secrets belong to the organization, so there are none to set.
 

@@ -32,6 +32,9 @@ REVIEW_WORKFLOW = ".github/workflows/pr-review.yaml"
 TEST_WORKFLOW = ".github/workflows/test.yaml"
 BUILD_WORKFLOW = ".github/workflows/build-python.yaml"
 REQUIRED_CHECK = "Tests passed"
+# The release App, which pushes version bumps.
+RELEASE_APP_ID = 6383024
+RELEASE_APP_SLUG = "callowayproject-release"
 MKDOCS_WORKFLOWS = ".github/workflows/publish-docs*"
 VITEPRESS_WORKFLOW = ".github/workflows/docs.yaml"
 PATTERN_DOCS_BUILD = "mkdocs build --strict"
@@ -58,8 +61,7 @@ RULESET = {
     "target": "branch",
     "enforcement": "active",
     "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
-    # The release App, which pushes version bumps.
-    "bypass_actors": [{"actor_id": 6383024, "actor_type": "Integration", "bypass_mode": "always"}],
+    "bypass_actors": [{"actor_id": RELEASE_APP_ID, "actor_type": "Integration", "bypass_mode": "always"}],
     "rules": [
         {
             "type": "required_status_checks",
@@ -378,6 +380,7 @@ class Plan:
         self._plan_files()
         if self.full:
             self._plan_ruleset()
+            self._note_protection()
 
     def _api_step(self, description: str, method: str, path: str, body: dict) -> None:
         self.steps.append((description, lambda: api_write(method, self.api + path, body)))
@@ -505,6 +508,26 @@ class Plan:
             f'{name}: create. Requires "{REQUIRED_CHECK}" on the default branch; only the release App bypasses it'
         )
         self._api_step(description, "POST", "/rulesets", RULESET)
+
+    def _note_protection(self) -> None:
+        """Report classic branch protection that would reject the release App's version commits."""
+        branch = self.answers["default_branch"]
+        try:
+            protection = json.loads(run("gh", "api", f"{self.api}/branches/{branch}/protection"))
+        except RolloutError as error:
+            if "(HTTP 404)" in str(error):  # Not protected.
+                return
+            raise
+        reviews = protection.get("required_pull_request_reviews")
+        if reviews is None:
+            return
+        apps = (reviews.get("bypass_pull_request_allowances") or {}).get("apps") or []
+        if RELEASE_APP_ID not in [app.get("id") for app in apps]:
+            self.notes.append(
+                f"classic branch protection on {branch} requires a pull request, so the release App cannot push "
+                f"version commits. At https://github.com/{self.repo}/settings/branches, edit the rule, and add "
+                f'{RELEASE_APP_SLUG} under "Allow specified actors to bypass required pull requests"'
+            )
 
     def show(self, with_diff: bool) -> None:
         for description, _ in self.steps:
